@@ -133,22 +133,67 @@ SX1262 radio = new Module(LORA_NSS, LORA_DIO1, LORA_RESET, LORA_BUSY, loraSpi);
 LoRaWANNode node(&radio, &EU868_SINGLE, 0);
 
 // ---- On-board TFT status screen (Heltec Wireless Tracker: CS38 RST39 DC40 SCLK41 MOSI42, backlight GPIO21, power GPIO3) ----
+uint32_t cpm60(); uint16_t readBatteryMv();
 HT_st7735 tft; uint16_t lastCounts=0; uint32_t lastDraw=0;
-static void tftRow(uint8_t row,uint16_t color,const char *s){ char b[24]; snprintf(b,sizeof(b),"%-22s",s); tft.st7735_write_str(0,row*10,b,Font_7x10,color,ST7735_BLACK); }
+// send status shown on the TFT (LoRa values are written by loraTask, read by loop)
+uint32_t mqttCount=0, lastMqttMs=0; bool lastMqttOk=false;
+volatile bool loraBusy=false; volatile uint32_t loraCount=0, loraDoneMs=0, loraDurMs=0; volatile int16_t loraState=0;
+uint32_t sentCpm=0; bool sentFix=false;      // content of the most recent LoRa uplink
+static void tftRow(uint8_t row,uint16_t color,const char *s){
+  static char shown[8][23]; static uint16_t shownColor[8];
+  char b[23]; snprintf(b,sizeof(b),"%-22.22s",s);
+  if(shownColor[row]==color && !strcmp(shown[row],b)) return;   // redraw changed rows only (SPI is slow, avoids flicker)
+  strcpy(shown[row],b); shownColor[row]=color;
+  tft.st7735_write_str(0,row*10,b,Font_7x10,color,ST7735_BLACK);
+}
+// Reception quality from the GSV sentences, so antenna placement can be judged before there is a fix.
+// "Satellites in view" alone is useless for that (it also lists satellites without any signal).
+uint8_t sigNow=0, snrNow=0, sigShown=0, snrShown=0; uint32_t sigWindow=0;
+static void parseGsv(char *line){
+  if(strlen(line)<7 || strncmp(line+3,"GSV,",4)) return;
+  char *star=strchr(line,'*'); if(!star) return;
+  uint8_t sum=0; for(char *c=line+1;c<star;c++) sum^=*c;
+  if(sum!=strtoul(star+1,nullptr,16)) return;   // drop damaged sentences, they would fake a signal
+  *star=0;
+  char *p=line, *f; int idx=0, fields=1; for(char *c=line;*c;c++) if(*c==',') fields++;
+  while((f=strsep(&p,","))){   // satellite blocks start at field 4: PRN, elevation, azimuth, SNR (NMEA 4.1 appends a signal ID)
+    if(idx>=7 && (idx-7)%4==0 && idx<4+((fields-4)/4)*4){ int snr=atoi(f); if(snr>0){ sigNow++; if(snr>snrNow) snrNow=snr; } }
+    idx++;
+  }
+}
+static void gsvByte(char c){
+  static char line[100]; static uint8_t n=0;
+  if(c=='$') n=0;
+  if(c=='\r'||c=='\n'){ if(n){ line[n]=0; parseGsv(line); n=0; } }
+  else if(n<sizeof(line)-1) line[n++]=c;
+  if(millis()-sigWindow>=3000){ sigWindow=millis(); sigShown=sigNow; snrShown=snrNow; sigNow=0; snrNow=0; }
+}
+static unsigned long ageS(uint32_t since){ return (unsigned long)((millis()-since)/1000); }
 static void drawStatus(){
-  char l[48]; uint32_t cpm=cpm60(); bool fix=gps.location.isValid();
-  snprintf(l,sizeof(l),"CPM %lu %.2fuSv/h",(unsigned long)cpm,cpm/CPM_PER_USVH); tftRow(0,ST7735_WHITE,l);
-  snprintf(l,sizeof(l),"10s:%u tot:%lu",(unsigned)lastCounts,(unsigned long)pulseTotal); tftRow(1,ST7735_CYAN,l);
-  snprintf(l,sizeof(l),fix?"GPS FIX %usat H%.1f":"GPS no fix %usat",(unsigned)(gps.satellites.isValid()?gps.satellites.value():0),gps.hdop.isValid()?gps.hdop.hdop():0.0); tftRow(2,fix?ST7735_GREEN:ST7735_YELLOW,l);
-  if(fix) snprintf(l,sizeof(l),"%.4f %.4f",gps.location.lat(),gps.location.lng()); else snprintf(l,sizeof(l),"nmea ok:%lu bad:%lu",(unsigned long)gps.passedChecksum(),(unsigned long)gps.failedChecksum());
-  tftRow(3,ST7735_WHITE,l);
-  bool w=WiFi.status()==WL_CONNECTED, m=mqtt.connected();
-  snprintf(l,sizeof(l),"WiFi:%s MQTT:%s",w?"ok":"--",m?"ok":"--"); tftRow(4,(w&&m)?ST7735_GREEN:ST7735_RED,l);
-  const char *lr=!loraEnabled?"off":(node.isActivated()?"ok":"join");
-  snprintf(l,sizeof(l),"SD:%s LoRa:%s",sdOK?"ok":"--",lr); tftRow(5,ST7735_WHITE,l);
-  snprintf(l,sizeof(l),"Bat %.2fV",readBatteryMv()/1000.0f); tftRow(6,ST7735_WHITE,l);
-  snprintf(l,sizeof(l),"seq %lu up %lus",(unsigned long)seq,(unsigned long)(millis()/1000)); tftRow(7,ST7735_CYAN,l);
-  Serial.printf("[%lus] cpm60=%lu n10=%u tot=%lu gps_fix=%d sats=%u chars=%lu ok=%lu bad=%lu wifi=%d(st%d) mqtt=%d sd=%d lora=%s bat=%umV\n",(unsigned long)(millis()/1000),(unsigned long)cpm,(unsigned)lastCounts,(unsigned long)pulseTotal,(int)fix,(unsigned)(gps.satellites.isValid()?gps.satellites.value():0),(unsigned long)gps.charsProcessed(),(unsigned long)gps.passedChecksum(),(unsigned long)gps.failedChecksum(),(int)w,(int)WiFi.status(),(int)m,(int)sdOK,lr,(unsigned)readBatteryMv());
+  char l[48]; uint32_t cpm=cpm60(); bool fix=gps.location.isValid(), w=WiFi.status()==WL_CONNECTED, m=mqtt.connected();
+  snprintf(l,sizeof(l),"CPM %lu  %.2fuSv/h",(unsigned long)cpm,cpm/CPM_PER_USVH); tftRow(0,ST7735_WHITE,l);
+  snprintf(l,sizeof(l),"10s:%u  ges:%lu",(unsigned)lastCounts,(unsigned long)pulseTotal); tftRow(1,ST7735_CYAN,l);
+  if(w) snprintf(l,sizeof(l),"WLAN %ddBm MQTT %s",(int)WiFi.RSSI(),m?"ok":"--"); else snprintf(l,sizeof(l),"WLAN getrennt (#%u)",(unsigned)wifiRetryCount);
+  tftRow(2,(w&&m)?ST7735_GREEN:ST7735_RED,l);
+  if(!mqttCount) tftRow(3,ST7735_YELLOW,"MQTT noch nichts ges.");
+  else { snprintf(l,sizeof(l),"MQTT #%lu %s vor %lus",(unsigned long)mqttCount,lastMqttOk?"ok":"ERR",ageS(lastMqttMs)); tftRow(3,lastMqttOk?ST7735_GREEN:ST7735_RED,l); }
+  uint32_t interval=w?LORA_HOME_MS:LORA_MOBILE_MS, since=millis()-lastTxMillis;
+  unsigned long nextS=since<interval?(interval-since)/1000:0;
+  if(!loraEnabled) tftRow(4,ST7735_RED,"LoRa aus");
+  else if(loraBusy){ snprintf(l,sizeof(l),"LoRa sendet... %lus",ageS(lastTxMillis)); tftRow(4,ST7735_YELLOW,l); }
+  else if(!loraCount) tftRow(4,ST7735_YELLOW,"LoRa bereit");
+  else if(loraState<0){ snprintf(l,sizeof(l),"LoRa #%lu ERR %d",(unsigned long)loraCount,(int)loraState); tftRow(4,ST7735_RED,l); }
+  else { snprintf(l,sizeof(l),"LoRa #%lu ok in %lus",(unsigned long)loraCount,nextS); tftRow(4,ST7735_GREEN,l); }
+  if(!loraCount && !loraBusy) tftRow(5,ST7735_WHITE,"");
+  else { snprintf(l,sizeof(l),"TX CPM %lu %s",(unsigned long)sentCpm,sentFix?"+GPS":"o.GPS"); tftRow(5,ST7735_WHITE,l); }
+  if(fix) snprintf(l,sizeof(l),"GPS %usat %.4f",(unsigned)gps.satellites.value(),gps.location.lat()); else snprintf(l,sizeof(l),"GPS sucht %uSig %udB",(unsigned)sigShown,(unsigned)snrShown);
+  tftRow(6,fix?ST7735_GREEN:ST7735_YELLOW,l);
+  uint16_t mv=readBatteryMv(); unsigned long up=millis()/1000; char bat[12];
+  if(mv<500) strcpy(bat,"--"); else snprintf(bat,sizeof(bat),"%.2fV",mv/1000.0f);
+  snprintf(l,sizeof(l),"Akku %s  %lu:%02lu:%02lu",bat,up/3600,(up/60)%60,up%60); tftRow(7,ST7735_CYAN,l);
+}
+static void printStatus(){
+  Serial.printf("[%lus] cpm60=%lu n10=%u tot=%lu gps_ok=%lu fix=%d sig=%u snr=%u used=%u wifi=%d mqtt=%d mqttN=%lu lora=%s loraN=%lu st=%d dur=%lums bat=%umV\n",(unsigned long)(millis()/1000),(unsigned long)cpm60(),(unsigned)lastCounts,(unsigned long)pulseTotal,(unsigned long)gps.passedChecksum(),(int)gps.location.isValid(),(unsigned)sigShown,(unsigned)snrShown,(unsigned)(gps.satellites.isValid()?gps.satellites.value():0),(int)(WiFi.status()==WL_CONNECTED),(int)mqtt.connected(),(unsigned long)mqttCount,loraBusy?"busy":(loraEnabled?"idle":"off"),(unsigned long)loraCount,(int)loraState,(unsigned long)loraDurMs,(unsigned)readBatteryMv());
 }
 
 void IRAM_ATTR tubeImpulse(){ pulseTotal++; }
@@ -158,7 +203,7 @@ uint32_t unixFromGps(){
   t.tm_hour=gps.time.hour(); t.tm_min=gps.time.minute(); t.tm_sec=gps.time.second();
   return (uint32_t)mktime(&t);
 }
-void feedGps(){ while(Serial1.available()) gps.encode(Serial1.read()); }
+void feedGps(){ while(Serial1.available()){ char c=Serial1.read(); gps.encode(c); gsvByte(c); } }
 uint32_t cpm60(){ uint32_t s=0; for(uint8_t i=0;i<6;i++) s+=buckets[i]; return s; }
 uint16_t readBatteryMv(){
   uint32_t sense=analogReadMilliVolts(VBAT_PIN);
@@ -231,16 +276,25 @@ void copyLoRaSecrets(){
   memcpy(appSKey,ICEGEIGER_APP_S_KEY,16);
 #endif
 }
+// sendReceive() blocks (TX plus RX windows, about 3 s here), so it runs in its own task and
+// counting, GNSS, MQTT and the display keep going. Only this task touches the radio after setup().
+TaskHandle_t loraTaskHandle=nullptr;
+void loraTask(void *){
+  for(;;){
+    ulTaskNotifyTake(pdTRUE,portMAX_DELAY);
+    uint32_t t0=millis();
+    int16_t state=node.sendReceive(txPayload,txPayloadSize,appPort);
+    loraState=state; loraDoneMs=millis(); loraDurMs=loraDoneMs-t0; loraCount++; loraBusy=false;
+    Serial.printf("lora: sendReceive state=%d dur=%lums\n",(int)state,(unsigned long)loraDurMs);
+  }
+}
 void serviceLoRa(){
-  // RadioLib's LoRaWANNode::sendReceive() is a single blocking call (CSMA/duty-cycle wait, TX,
-  // then it waits through the RX1/RX2 windows) - no separate per-loop IRQ-servicing state machine
-  // needed, unlike the old vendor library.
+  if(loraBusy) return;
   uint32_t interval=(WiFi.status()==WL_CONNECTED)?LORA_HOME_MS:LORA_MOBILE_MS;
   if(lastTxMillis!=0 && millis()-lastTxMillis<interval) return;
   lastTxMillis=millis();
-  prepareTxFrame(appPort);
-  int16_t state=node.sendReceive(txPayload,txPayloadSize,appPort);
-  Serial.printf("lora: sendReceive state=%d\n",(int)state);
+  prepareTxFrame(appPort); sentCpm=cpm60(); sentFix=gps.location.isValid();
+  loraBusy=true; xTaskNotifyGive(loraTaskHandle);
 }
 void onWifiEvent(WiFiEvent_t ev, WiFiEventInfo_t info){
   // found 18.10.2026: during a fast AUTH_EXPIRE retry burst this fired many times per second;
@@ -289,6 +343,7 @@ void setup(){
       Serial.printf("lora: activateABP state=%d\n",(int)st);
       node.setADR(false);
       node.setDatarate(3);
+      xTaskCreatePinnedToCore(loraTask,"lora",8192,nullptr,1,&loraTaskHandle,1);   // core 1: same as loop(), away from WiFi
     } else loraEnabled=false;
   }
 #endif
@@ -297,13 +352,9 @@ void setup(){
 void loop(){
   feedGps(); ensureWifi(); ensureMqtt(); if(mqtt.connected())mqtt.loop(); if(loraEnabled) serviceLoRa();
   if(millis()-lastLog>=LOG_MS){ lastLog+=LOG_MS; uint32_t now=pulseTotal; uint16_t counts=(uint16_t)min(now-lastPulseTotal,65535UL); lastPulseTotal=now; buckets[bucketPos]=counts; lastCounts=counts; bucketPos=(bucketPos+1)%6; seq++;
-    String j=measurementJson(counts,cpm60()); appendLog(j); if(mqtt.connected()){ String t=String("icegeiger/")+DEVICE_ID+"/live"; mqtt.publish(t,j,false,1); backfill(); }
+    String j=measurementJson(counts,cpm60()); appendLog(j); if(mqtt.connected()){ String t=String("icegeiger/")+DEVICE_ID+"/live"; lastMqttOk=mqtt.publish(t,j,false,1); mqttCount++; lastMqttMs=millis(); backfill(); }
+    printStatus();
   }
-  // 22.10.2026: RadioLib's sendReceive() is a single blocking call (no background IRQ-driven state
-  // machine to starve like the old vendor library had), so the TFT-vs-radio interrupt conflict that
-  // forced disabling the display while LoRaWAN was active likely doesn't apply here. Kept off for
-  // now anyway during this first RadioLib validation pass, to keep the crash/no-crash result clean;
-  // revisit once sendReceive() has been confirmed stable over a longer soak.
-  if(!loraEnabled && millis()-lastDraw>=3000){ lastDraw=millis(); drawStatus(); }
+  if(millis()-lastDraw>=1000){ lastDraw=millis(); drawStatus(); }
   delay(1);
 }

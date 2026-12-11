@@ -45,6 +45,15 @@ Offen in diesem Bereich: OTAA-Join mit einem echten Multi-Channel-Gateway, Reich
 - [x] **LoRa-Absturz gefunden und isoliert** (siehe [05](05-lorawan-chirpstack.md) Abschnitt 10.5) – Ursache in der Heltec-Bibliothek, nicht in eigenem Code. LoRa deaktiviert, dadurch **115 s Dauertest ohne jeden Absturz**, saubere Impulszählung, GNSS-UART weiterhin gesund.
 - [ ] **Offen:** echter GNSS-Fix (jetzt, da LoRa nicht mehr alle ~60 s einen Neustart auslöst, sollte ein längerer Test ohne Unterbrechung möglich sein – das war vorher nie der Fall).
 
+## Stand 11.12.2026 – Statusanzeige am TFT, LoRa im eigenen Task
+
+- [x] TFT zeigt bei aktivem LoRa wieder Werte: CPM/µSv/h, Impulse, WLAN/MQTT, letzte MQTT-Meldung, LoRa-Zähler mit Countdown, zuletzt gesendeter Wert, GNSS-Empfang, Akku, Laufzeit
+- [x] `sendReceive()` (ca. 2,9 s) läuft in einem eigenen FreeRTOS-Task; Anzeige und LoRa zusammen mehrere 6-8-Minuten-Läufe ohne Absturz
+- [x] GNSS-Diagnose: Anzahl Satelliten mit Signal und bester SNR aus den GSV-Sätzen (mit Prüfsummenkontrolle)
+- [ ] **GNSS ohne Empfang:** am Fenster über 8 Minuten kein Satellit mit SNR, kein Fix, keine Zeit. Antenne und Anschluss prüfen, Test im Freien
+- [ ] **WLAN `Bad!IoT` unzuverlässig:** wiederholt `reason=2`/`15` trotz korrektem Passwort; LoRa funktioniert unabhängig davon
+- [ ] Ohne angeschlossenen GC-1602 fängt der offene GPIO7 Störimpulse ein (ca. 110.000 CPM); diese Werte werden mitgesendet
+
 ## Aus Hersteller-/Projektunterlagen plausibilisiert
 
 - [x] Heltec-V1.1-Familie: ESP32-S3FN8 + SX1262 + UC6580
