@@ -102,3 +102,7 @@ arduino-cli compile --fqbn "Heltec-esp32:esp32:heltec_wifi_lora_32_V4:CDCOnBoot=
   Ein Neuflashen mit der `merged.bin` löscht auch den Flash-Log. Soll er erhalten bleiben, nur den Programmbereich schreiben: `write-flash 0x10000 icegeiger_v2.ino.bin`.
 - **Paketformat 2:** Byte 0 = 2, Bytes 1–20 wie Format 1, dann Spitzen-CPM (u16), Breite (i32, 1e-7°), Länge (i32), Alter in s (u16). Der ChirpStack-Decoder (`integrations/chirpstack/codec.js`) liest beide Formate.
 - **Karte:** siehe `integrations/home-assistant/README.md`.
+
+## Zweites WLAN (Handy-Hotspot)
+
+In `secrets.h` lassen sich optional `WIFI_SSID2` und `WIFI_PASSWORD2` setzen (siehe `secrets.example.h`). Die Firmware versucht dann abwechselnd beide Netze, mit einem Wiederholungsabstand von höchstens 140 s. Über jedes verbundene WLAN holt sie per NTP die Uhrzeit und zählt sie danach selbst weiter. Die Zeit geht bei Stromverlust verloren, nicht aber, wenn das WLAN wegfällt.

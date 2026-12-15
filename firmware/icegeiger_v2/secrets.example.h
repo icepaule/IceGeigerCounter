@@ -3,6 +3,9 @@
 #define ICEGEIGER_SECRETS_CONFIGURED 0
 static const char WIFI_SSID[] = "CHANGE_ME";
 static const char WIFI_PASSWORD[] = "CHANGE_ME";
+// Optional: zweites WLAN, z. B. Handy-Hotspot (dann beide Zeilen einkommentieren und ausfuellen).
+// #define WIFI_SSID2 "HOTSPOT_NAME"
+// static const char WIFI_PASSWORD2[] = "CHANGE_ME";
 static const char MQTT_HOST[] = "CHANGE_ME";
 static const uint16_t MQTT_PORT = 1883;
 static const char MQTT_USER[] = "CHANGE_ME";

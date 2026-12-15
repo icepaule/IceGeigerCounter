@@ -351,7 +351,11 @@ void ensureWifi(){
   // association attempt had already finished caused "wifi:sta is connecting, cannot set config"
   // and the connection never completed. Fix: explicitly tear down any in-flight attempt first.
   if(WiFi.status()==WL_CONNECTED){ wifiRetryCount=0; return; }
+  #ifdef WIFI_SSID2
+  uint32_t backoff=35000UL<<min((int)wifiRetryCount,2);   // mit zweitem Netz: 35s,70s,140s Deckel, damit der Hotspot schnell gefunden wird
+#else
   uint32_t backoff=35000UL<<min((int)wifiRetryCount,4);   // 35s,70s,140s,280s,560s cap
+#endif
   if(lastWifiTry && millis()-lastWifiTry<backoff) return;   // first attempt right away
   lastWifiTry=millis();
   if(wifiRetryCount<200) wifiRetryCount++;
@@ -371,7 +375,11 @@ void ensureWifi(){
   // link stays down - that sustained internal storm, not our app-level cadence, is what exhausts
   // the interrupt/idle-task time budget. Disabling it lets only OUR slower cadence drive retries.
   WiFi.setAutoReconnect(false);
+#ifdef WIFI_SSID2   // optional zweites Netz (z. B. Handy-Hotspot im Auto): abwechselnd versuchen
+  if(wifiRetryCount%2==0) WiFi.begin(WIFI_SSID2,WIFI_PASSWORD2); else WiFi.begin(WIFI_SSID,WIFI_PASSWORD);
+#else
   WiFi.begin(WIFI_SSID,WIFI_PASSWORD);
+#endif
   // Measured 12.12.2026 on the HITT-Tracker V1.2: at 19.5 dBm no auth frame reached the AP (0 connects),
   // at 11 dBm only a few, at 8.5 dBm every attempt after the first. Must be set after begin().
 #ifndef ICEGEIGER_BOARD_V4
