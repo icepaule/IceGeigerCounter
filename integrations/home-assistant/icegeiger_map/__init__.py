@@ -105,5 +105,5 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     await hass.http.async_register_static_paths([StaticPathConfig("/icegeiger_map", str(www), False)])
     hass.http.register_view(TrackView())
     hass.http.register_view(DaysView())
-    add_extra_js_url(hass, "/icegeiger_map/icegeiger-map-card.js?v=1")
+    add_extra_js_url(hass, "/icegeiger_map/icegeiger-map-card.js?v=2")
     return True

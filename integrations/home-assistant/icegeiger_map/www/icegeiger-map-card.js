@@ -76,7 +76,8 @@ class IceGeigerMapCard extends HTMLElement {
     try { await loadScript(`${BASE}/leaflet/leaflet.js`); } catch (e) { this._el.sum.textContent = e.message; this._el.sum.className = "err"; return; }
     const L = window.L;
     this._map = L.map($("map"), { preferCanvas: true }).setView([48.06, 11.66], 12);
-    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" }).addTo(this._map);
+    // HA sendet Referrer-Policy: no-referrer; OpenStreetMap verlangt fuer Kacheln einen Referer (403 sonst). "origin" sendet nur die Adresse von HA.
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap", referrerPolicy: "origin" }).addTo(this._map);
     this._layer = L.layerGroup().addTo(this._map);
     new ResizeObserver(() => this._map.invalidateSize()).observe($("map"));
 
