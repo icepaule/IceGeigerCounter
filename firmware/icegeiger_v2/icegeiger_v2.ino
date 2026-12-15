@@ -46,6 +46,9 @@ static const uint32_t GNSS_BAUD=9600;
 static const int FEM_POWER=7, FEM_CSD=2, FEM_KCT_CTX=5, FEM_GC_CPS=46, ADC_CTRL_PIN=37;
 // microSD (SPI, 3.3 V module): own bus on free header pins. Avoid 2/5/6/7/46 (front end, counter), 26 (PSRAM CS on S3R2), 45/46 (strapping).
 static const int SD_SCK=47, SD_MOSI=48, SD_MISO=33, SD_CS=4;
+#ifndef ICEGEIGER_ENABLE_SD
+#define ICEGEIGER_ENABLE_SD 1   // SD-Modul am V4 verbaut; ohne Karte meldet die Firmware nur "sd: NICHT erkannt"
+#endif
 #else
 // HITT-Tracker V1.2 (SX1262 + UC6580).
 static const int GC_INT_PIN=7;                  // real wiring (20.10.2026): wired to GPIO7, not GPIO17 as first planned
@@ -484,6 +487,7 @@ void setup(){
 #endif
 #ifdef ICEGEIGER_ENABLE_SD   // SD card not wired up yet; its SPI (HSPI) would also be touched by the TFT driver, so stay off until it's actually needed
   sdSpi.begin(SD_SCK,SD_MISO,SD_MOSI,SD_CS); sdOK=SD.begin(SD_CS,sdSpi,8000000); if(sdOK&&!SD.exists("/icegeiger"))SD.mkdir("/icegeiger");
+  if(sdOK) Serial.printf("sd: ok, typ=%d, %llu MB, frei %llu MB\n",(int)SD.cardType(),SD.cardSize()/1048576ULL,(SD.totalBytes()-SD.usedBytes())/1048576ULL); else Serial.println("sd: NICHT erkannt (Karte/Verkabelung/Format pruefen)");
 #endif
   trackInit();
   copyLoRaSecrets();
@@ -514,7 +518,7 @@ void loop(){
   feedGps(); syncClock(); trackDrain(); ensureWifi(); ensureMqtt(); if(mqtt.connected())mqtt.loop(); if(loraEnabled) serviceLoRa();
   if(millis()-lastLog>=LOG_MS){ lastLog+=LOG_MS; uint32_t now=pulseTotal; uint16_t counts=(uint16_t)min(now-lastPulseTotal,65535UL); lastPulseTotal=now; buckets[bucketPos]=counts; lastCounts=counts; bucketPos=(bucketPos+1)%6; seq++; trackPeak();
     String j=measurementJson(counts,cpm60()); appendLog(j); bool sent=false;
-    if(mqtt.connected()){ String t=String("icegeiger/")+DEVICE_ID+"/live"; lastMqttOk=mqtt.publish(t,j,false,1); sent=lastMqttOk; mqttCount++; lastMqttMs=millis(); backfill(); }
+    if(mqtt.connected()){ String t=String("icegeiger/")+DEVICE_ID+"/live"; lastMqttOk=mqtt.publish(t,j,false,1); sent=lastMqttOk; mqttCount++; lastMqttMs=millis(); /* SD ist nur Archiv; Nachsenden erledigt der Flash-Log (trackDrain) */ }
     if(!sent) trackAppend(makeRec(counts));
     printStatus();
   }

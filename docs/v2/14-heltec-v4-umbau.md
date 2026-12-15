@@ -41,7 +41,7 @@ flowchart LR
 ```
 
 - GC-1602 `5V` bleibt unbeschaltet. Der Pin liegt nicht an GPIO7: Dort hängt beim V4 die Spannungsversorgung des Sendeverstärkers.
-- Der SD-Teil ist in der Firmware vorbereitet (`ICEGEIGER_ENABLE_SD`), aber noch nicht aufgebaut.
+- Das SD-Modul ist aufgebaut und in der Firmware eingeschaltet (`ICEGEIGER_ENABLE_SD`, beim V4 Standard). Die Karte (FAT32, getestet mit 64 GB SDHC) dient als Archiv: alle 10 s eine JSON-Zeile in `/icegeiger/log.ndjson`. Nachgesendet wird nur aus dem internen Flash-Log. Beim Start meldet die Firmware `sd: ok ...` oder `sd: NICHT erkannt`.
 - Die Polung der Akkubuchse nennt das Datenblatt nicht. Vor dem Anstecken stromlos per Durchgangsprüfung gegen GND bestimmen.
 
 ## Belegte Pins des Boards (V4)
