@@ -3,3 +3,9 @@ services:
     build: .
     restart: unless-stopped
     env_file: .env
+    mem_limit: 128m
+    volumes:
+      # Track-Datenbank (SQLite). Fuer die HA-Karte muss der Ordner im HA-Container sichtbar sein, z. B. /share/icegeiger.
+      - ./data:/data
+    environment:
+      TRACK_DB: /data/track.db

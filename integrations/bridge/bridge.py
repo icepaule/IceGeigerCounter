@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import os,json,base64,struct,datetime,time
+import os,json,base64,struct,datetime,time,sqlite3,threading
 import paho.mqtt.client as mqtt
 try:
  from influxdb_client import InfluxDBClient,Point,WritePrecision
@@ -8,12 +8,35 @@ except Exception:
 HOST=os.getenv('MQTT_HOST','localhost'); PORT=int(os.getenv('MQTT_PORT','1883')); USER=os.getenv('MQTT_USER',''); PASSWORD=os.getenv('MQTT_PASSWORD',''); HA=os.getenv('HA_PREFIX','homeassistant')
 IU=os.getenv('INFLUX_URL',''); IT=os.getenv('INFLUX_TOKEN',''); IO=os.getenv('INFLUX_ORG',''); IB=os.getenv('INFLUX_BUCKET','')
 seen=set(); influx=None; write_api=None
+EPOCH_2026=1767225600
+TRACK_DB=os.getenv('TRACK_DB','/data/track.db'); db=None; dblock=threading.Lock()
+
+def db_open():
+ global db
+ os.makedirs(os.path.dirname(TRACK_DB),exist_ok=True)
+ db=sqlite3.connect(TRACK_DB,check_same_thread=False,isolation_level=None)
+ db.execute('PRAGMA journal_mode=WAL')
+ db.execute('CREATE TABLE IF NOT EXISTS track(device TEXT NOT NULL,ts INTEGER NOT NULL,lat REAL,lon REAL,cpm INTEGER,n10 INTEGER,sats INTEGER,src TEXT NOT NULL,PRIMARY KEY(device,ts,src))')
+ db.execute('CREATE INDEX IF NOT EXISTS track_dev_ts ON track(device,ts)')
+
+def track_add(rows):
+ """rows: (device,ts,lat,lon,cpm,n10,sats,src); only plausible times are stored."""
+ now=time.time(); ok=[r for r in rows if r[1] and EPOCH_2026<=r[1]<=now+600]
+ if not ok or db is None:return 0
+ with dblock: db.executemany('INSERT OR REPLACE INTO track VALUES(?,?,?,?,?,?,?,?)',ok)
+ return len(ok)
+
+def pos(lat,lon):
+ return (lat,lon) if (lat or lon) else (None,None)
 
 def decode_binary(raw):
- if len(raw)<22 or raw[0]!=1: raise ValueError('invalid IceGeiger v1 payload')
+ if len(raw)<21 or raw[0] not in (1,2) or (raw[0]==2 and len(raw)<33): raise ValueError('invalid IceGeiger payload')
  seq=struct.unpack('>I',raw[1:5])[0]; cpm=struct.unpack('>H',raw[5:7])[0]; usvh=struct.unpack('>H',raw[7:9])[0]/1000.0
  lat=struct.unpack('>i',raw[9:13])[0]/1e7; lon=struct.unpack('>i',raw[13:17])[0]/1e7
- return {'version':1,'seq':seq,'cpm_60s':cpm,'usvh':usvh,'lat':lat,'lon':lon,'satellites':raw[17],'hdop':raw[18]/10,'battery_mv':struct.unpack('>H',raw[19:21])[0]}
+ d={'version':raw[0],'seq':seq,'cpm_60s':cpm,'usvh':usvh,'lat':lat,'lon':lon,'satellites':raw[17],'hdop':raw[18]/10,'battery_mv':struct.unpack('>H',raw[19:21])[0]}
+ if raw[0]==2:
+  d.update({'peak_cpm':struct.unpack('>H',raw[21:23])[0],'peak_lat':struct.unpack('>i',raw[23:27])[0]/1e7,'peak_lon':struct.unpack('>i',raw[27:31])[0]/1e7,'peak_age_s':struct.unpack('>H',raw[31:33])[0]})
+ return d
 
 def normalize_direct(topic,p):
  d=json.loads(p.decode()); device=d.get('device') or topic.split('/')[1]; return device,d
@@ -25,6 +48,9 @@ def normalize_chirp(p):
  if 'cpm' in d and 'cpm_60s' not in d:d['cpm_60s']=d['cpm']
  if 'latitude' in d and 'lat' not in d:d['lat']=d['latitude']
  if 'longitude' in d and 'lon' not in d:d['lon']=d['longitude']
+ if 'peak_latitude' in d and 'peak_lat' not in d:d['peak_lat']=d['peak_latitude']
+ if 'peak_longitude' in d and 'peak_lon' not in d:d['peak_lon']=d['peak_longitude']
+ d['_rx']=e.get('time')
  return device,d
 
 def discovery(c,dev):
@@ -38,6 +64,37 @@ def discovery(c,dev):
   c.publish(f'{HA}/sensor/{ident}_{suffix}/config',json.dumps(cfg),qos=1,retain=True)
  tr={'name':f'IceGeiger {dev}','unique_id':f'{ident}_tracker','json_attributes_topic':f'icegeiger_ha/{dev}/location','source_type':'gps','device':{'identifiers':[dev],'name':f'IceGeiger {dev}'}}
  c.publish(f'{HA}/device_tracker/{ident}/config',json.dumps(tr),qos=1,retain=True)
+
+def rx_time(d):
+ try:
+  t=d.get('_rx')
+  if t: return int(datetime.datetime.fromisoformat(t.replace('Z','+00:00')).timestamp())
+ except Exception: pass
+ return int(time.time())
+
+def record_track(dev,d,transport):
+ if transport=='lorawan':
+  ts=rx_time(d); rows=[]; lat,lon=pos(d.get('lat'),d.get('lon'))
+  rows.append((dev,ts,lat,lon,d.get('cpm_60s'),None,d.get('satellites'),'lora'))
+  if d.get('peak_cpm'):
+   plat,plon=pos(d.get('peak_lat'),d.get('peak_lon')); rows.append((dev,ts-int(d.get('peak_age_s') or 0),plat,plon,d['peak_cpm'],None,None,'peak'))
+  track_add(rows)
+ else:
+  ts=int(d.get('ts') or 0) or int(time.time())
+  lat,lon=pos(d.get('lat'),d.get('lon')) if d.get('gps_valid',True) else (None,None)
+  track_add([(dev,ts,lat,lon,d.get('cpm_60s'),d.get('counts_10s'),d.get('satellites'),'live')])
+
+def handle_history(dev,recs):
+ rows=[]
+ for r in recs:
+  try:
+   ts,la,lo,cpm,n10,sats=r[:6]; lat,lon=pos(la/1e7,lo/1e7); rows.append((dev,int(ts),lat,lon,int(cpm),int(n10),int(sats),'log'))
+  except Exception: continue
+ n=track_add(rows)
+ if n:   # the detailed log replaces the coarse LoRa points for the same period
+  t0=min(r[1] for r in rows)-130; t1=max(r[1] for r in rows)+130
+  with dblock: db.execute("DELETE FROM track WHERE device=? AND src IN('lora','peak') AND ts BETWEEN ? AND ?",(dev,t0,t1))
+ print('bridge: history',dev,n,'records',flush=True)
 
 def gateway_stats(c,gw):
  ident='chirpstack_gw_'+gw
@@ -69,10 +126,17 @@ def on_message(c,u,m):
   if m.topic.startswith('eu868/gateway/'):
    gateway_stats(c,m.topic.split('/')[2]);return
   if m.topic.startswith('application/'):
+   try: an=(json.loads(m.payload).get('deviceInfo') or {}).get('applicationName')
+   except Exception: an=None
+   if an and an!='IceGeiger': return   # andere ChirpStack-Anwendungen (z. B. IceTraffic) nicht als IceGeiger registrieren
    dev,d=normalize_chirp(m.payload);transport='lorawan';live=True
   else:
    dev,d=normalize_direct(m.topic,m.payload);transport='wifi-history' if '/history' in m.topic else 'wifi-live';live=transport=='wifi-live'
-  discovery(c,dev);write_influx(dev,d,transport)
+  discovery(c,dev)
+  if '/history' in m.topic and isinstance(d.get('recs'),list):
+   handle_history(dev,d['recs']);return          # batched track records from the device log
+  record_track(dev,d,transport)
+  write_influx(dev,d,transport)
   if live:
    c.publish(f'icegeiger_ha/{dev}/state',json.dumps(d),qos=1,retain=True)
    if d.get('lat') is not None and d.get('lon') is not None and (d['lat'] or d['lon']):   # LoRaWAN payload carries 0/0 without a GNSS fix
@@ -81,6 +145,7 @@ def on_message(c,u,m):
 
 def main():
  global influx,write_api
+ db_open()
  if IU and IT and IO and IB and InfluxDBClient:
   influx=InfluxDBClient(url=IU,token=IT,org=IO);write_api=influx.write_api()
  c=mqtt.Client(mqtt.CallbackAPIVersion.VERSION2,client_id='icegeiger-bridge');

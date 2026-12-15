@@ -4,6 +4,10 @@
 #include <ArduinoJson.h>
 #include <SPI.h>
 #include <SD.h>
+#include <FFat.h>   // internal flash file system: track log while there is no MQTT connection
+#include <time.h>
+// Defined up front: the Arduino preprocessor puts function prototypes at the top and they refer to this type.
+struct __attribute__((packed)) LogRec { uint32_t ts; int32_t lat, lon; uint16_t cpm; uint8_t n10, sats; };
 #include <RadioLib.h>   // replaces Heltec's own LoRaWan_APP: that vendor library crashes the radio's
                         // own interrupt handling during transmit (Interrupt WDT panic, confirmed via
                         // addr2line even with TFT redraw fully disabled - see docs/v2/05-lorawan-chirpstack.md
@@ -157,7 +161,7 @@ SX1262 radio = new Module(LORA_NSS, LORA_DIO1, LORA_RESET, LORA_BUSY, loraSpi);
 LoRaWANNode node(&radio, &EU868_SINGLE, 0);
 
 // ---- On-board status screen ----
-uint32_t cpm60(); uint16_t readBatteryMv();
+uint32_t cpm60(); uint16_t readBatteryMv(); uint32_t trackPending(); uint32_t nowUnix();
 uint16_t lastCounts=0; uint32_t lastDraw=0;
 // send status shown on the TFT (LoRa values are written by loraTask, read by loop)
 uint32_t mqttCount=0, lastMqttMs=0; bool lastMqttOk=false;
@@ -225,7 +229,7 @@ static void drawStatus(){
   }
   uint16_t mv=readBatteryMv(); unsigned long up=millis()/1000; char bat[12];
   if(mv<500) strcpy(bat,"--"); else snprintf(bat,sizeof(bat),"%.2fV",mv/1000.0f);
-  snprintf(l,sizeof(l),"Akku %s   %lu:%02lu:%02lu",bat,up/3600,(up/60)%60,up%60); oled.drawString(0,53,l);
+  snprintf(l,sizeof(l),"Akku %s  Log %lu  %lu:%02lu",bat,(unsigned long)trackPending(),up/3600,(up/60)%60); oled.drawString(0,53,l);
   oled.display();
 }
 #else
@@ -254,7 +258,7 @@ static void drawStatus(){
 }
 #endif
 static void printStatus(){
-  Serial.printf("[%lus] cpm60=%lu n10=%u tot=%lu gps_ok=%lu fix=%d sig=%u snr=%u used=%u wifi=%d mqtt=%d mqttN=%lu lora=%s loraN=%lu st=%d dur=%lums bat=%umV\n",(unsigned long)(millis()/1000),(unsigned long)cpm60(),(unsigned)lastCounts,(unsigned long)pulseTotal,(unsigned long)gps.passedChecksum(),(int)gps.location.isValid(),(unsigned)sigShown,(unsigned)snrShown,(unsigned)(gps.satellites.isValid()?gps.satellites.value():0),(int)(WiFi.status()==WL_CONNECTED),(int)mqtt.connected(),(unsigned long)mqttCount,loraBusy?"busy":(loraEnabled?"idle":"off"),(unsigned long)loraCount,(int)loraState,(unsigned long)loraDurMs,(unsigned)readBatteryMv());
+  Serial.printf("[%lus] cpm60=%lu n10=%u tot=%lu gps_ok=%lu fix=%d sig=%u snr=%u used=%u wifi=%d mqtt=%d mqttN=%lu lora=%s loraN=%lu st=%d dur=%lums bat=%umV pend=%lu clk=%d\n",(unsigned long)(millis()/1000),(unsigned long)cpm60(),(unsigned)lastCounts,(unsigned long)pulseTotal,(unsigned long)gps.passedChecksum(),(int)gps.location.isValid(),(unsigned)sigShown,(unsigned)snrShown,(unsigned)(gps.satellites.isValid()?gps.satellites.value():0),(int)(WiFi.status()==WL_CONNECTED),(int)mqtt.connected(),(unsigned long)mqttCount,loraBusy?"busy":(loraEnabled?"idle":"off"),(unsigned long)loraCount,(int)loraState,(unsigned long)loraDurMs,(unsigned)readBatteryMv(),(unsigned long)trackPending(),(int)(nowUnix()>0));
 }
 
 void IRAM_ATTR tubeImpulse(){ pulseTotal++; }
@@ -272,8 +276,65 @@ uint16_t readBatteryMv(){
   if(mv<0) mv=0; if(mv>6500) mv=6500;
   return (uint16_t)lroundf(mv);
 }
+// ---- Clock: GNSS time once there is a fix, otherwise NTP while WLAN is up. Keeps counting by itself afterwards,
+// so records written in a tunnel or without any network still carry a valid time. ----
+static const uint32_t EPOCH_2026=1767225600UL;
+uint32_t clockBase=0, clockBaseMs=0; bool clockOk=false;
+uint32_t nowUnix(){ return clockOk?clockBase+(millis()-clockBaseMs)/1000:0; }
+void syncClock(){
+  static uint32_t last=0; if(clockOk && millis()-last<3600000UL) return;
+  uint32_t t=unixFromGps();                                           // only valid with a fix (stale RTC date otherwise)
+  if(t<EPOCH_2026 && WiFi.status()==WL_CONNECTED){ time_t n=time(nullptr); if(n>(time_t)EPOCH_2026) t=(uint32_t)n; }
+  if(t>=EPOCH_2026){ clockBase=t; clockBaseMs=millis(); clockOk=true; last=millis(); }
+}
+
+// ---- Track log in internal flash: one 16-byte record per 10 s, written only while MQTT is not reachable and
+// sent in batches as soon as it is. ----
+static const char *TRK_LOG="/track.bin", *TRK_CUR="/track.cur"; static const uint32_t TRK_MAX=10UL*1024*1024;
+bool ffatOK=false; uint32_t logSize=0, logCursor=0;
+static uint32_t cursorRead(){ File f=FFat.open(TRK_CUR); uint32_t v=0; if(f){ f.read((uint8_t*)&v,4); f.close(); } return v; }
+static void cursorWrite(uint32_t v){ File f=FFat.open(TRK_CUR,FILE_WRITE); if(f){ f.write((uint8_t*)&v,4); f.close(); } }
+static void trackReset(){ FFat.remove(TRK_LOG); FFat.remove(TRK_CUR); logSize=0; logCursor=0; }
+static void trackInit(){
+  ffatOK=FFat.begin(true);   // formats on first start (takes a while once)
+  Serial.printf("track: flash fs %s\n",ffatOK?"ok":"FAILED");
+  if(!ffatOK||!FFat.exists(TRK_LOG)) return;
+  File f=FFat.open(TRK_LOG); logSize=f?f.size():0; if(f) f.close(); logCursor=cursorRead();
+  if(logSize%sizeof(LogRec)||logCursor>logSize||logCursor%sizeof(LogRec)) trackReset();
+  Serial.printf("track: %lu unsent records\n",(unsigned long)trackPending());
+}
+uint32_t trackPending(){ return (logSize-logCursor)/sizeof(LogRec); }
+static void trackAppend(const LogRec &r){
+  if(!ffatOK||!r.ts) return;
+  if(logSize>=TRK_MAX) trackReset();   // full: drop the old backlog rather than stop recording
+  File f=FFat.open(TRK_LOG,FILE_APPEND); if(f){ f.write((const uint8_t*)&r,sizeof r); f.close(); logSize+=sizeof r; }
+}
+static void trackDrain(){
+  static uint32_t lastTry=0;
+  if(!ffatOK||!mqtt.connected()||logCursor>=logSize||millis()-lastTry<1000) return;
+  lastTry=millis();
+  File f=FFat.open(TRK_LOG); if(!f) return; f.seek(logCursor);
+  LogRec r[20]; size_t n=f.read((uint8_t*)r,sizeof r)/sizeof(LogRec); f.close();
+  if(!n){ trackReset(); return; }
+  StaticJsonDocument<3072> d; d["device"]=DEVICE_ID; JsonArray a=d.createNestedArray("recs");
+  for(size_t i=0;i<n;i++){ JsonArray e=a.createNestedArray(); e.add(r[i].ts); e.add(r[i].lat); e.add(r[i].lon); e.add(r[i].cpm); e.add(r[i].n10); e.add(r[i].sats); }
+  String out; serializeJson(d,out); String t=String("icegeiger/")+DEVICE_ID+"/history";
+  if(mqtt.publish(t,out,false,1)){ logCursor+=n*sizeof(LogRec); if(logCursor>=logSize) trackReset(); else cursorWrite(logCursor); }
+}
+static LogRec makeRec(uint16_t counts){
+  bool fix=gps.location.isValid(); LogRec r; r.ts=nowUnix();
+  r.lat=fix?(int32_t)llround(gps.location.lat()*1e7):0; r.lon=fix?(int32_t)llround(gps.location.lng()*1e7):0;
+  r.cpm=(uint16_t)min(cpm60(),65535UL); r.n10=(uint8_t)min((uint16_t)255,counts); r.sats=gps.satellites.isValid()?min((uint32_t)gps.satellites.value(),255UL):0; return r;
+}
+// Highest 60 s value since the last LoRa uplink, with its position and age: LoRa only reports once per interval, so a short peak would be lost otherwise.
+uint16_t peakCpm=0; int32_t peakLat=0, peakLon=0; uint32_t peakMs=0;
+static void trackPeak(){
+  uint32_t c=cpm60(); if(c==0||c<peakCpm) return;
+  bool fix=gps.location.isValid(); peakCpm=(uint16_t)min(c,65535UL); peakMs=millis();
+  peakLat=fix?(int32_t)llround(gps.location.lat()*1e7):0; peakLon=fix?(int32_t)llround(gps.location.lng()*1e7):0;
+}
 String measurementJson(uint16_t counts, uint32_t cpm){
-  StaticJsonDocument<512> d; d["device"]=DEVICE_ID; d["seq"]=seq; d["ts"]=unixFromGps(); d["counts_10s"]=counts; d["cpm_60s"]=cpm;
+  StaticJsonDocument<512> d; d["device"]=DEVICE_ID; d["seq"]=seq; d["ts"]=nowUnix(); d["counts_10s"]=counts; d["cpm_60s"]=cpm;
   d["factor_cpm_per_usvh"]=CPM_PER_USVH; d["usvh"]=cpm/CPM_PER_USVH; d["gps_valid"]=gps.location.isValid();
   if(gps.location.isValid()){ d["lat"]=gps.location.lat(); d["lon"]=gps.location.lng(); }
   d["satellites"]=gps.satellites.isValid()?gps.satellites.value():0; d["hdop"]=gps.hdop.isValid()?gps.hdop.hdop():0; d["battery_mv"]=readBatteryMv();
@@ -324,11 +385,16 @@ void backfill(){
 void packU16(uint8_t *b,int &i,uint16_t v){b[i++]=v>>8;b[i++]=v;}
 void packU32(uint8_t *b,int &i,uint32_t v){b[i++]=v>>24;b[i++]=v>>16;b[i++]=v>>8;b[i++]=v;}
 void packI32(uint8_t *b,int &i,int32_t v){packU32(b,i,(uint32_t)v);}
-uint8_t txPayload[32]={0}, txPayloadSize=0;
+uint8_t txPayload[48]={0}, txPayloadSize=0;
 static void prepareTxFrame(uint8_t port){
-  uint32_t c=cpm60(); int i=0; txPayload[i++]=1; packU32(txPayload,i,seq); packU16(txPayload,i,(uint16_t)min(c,65535UL)); packU16(txPayload,i,(uint16_t)min((uint32_t)(c/CPM_PER_USVH*1000.0f),65535UL));
+  uint32_t c=cpm60(); int i=0; txPayload[i++]=2; packU32(txPayload,i,seq);   // format 2: format 1 plus peak value, position and age
+  packU16(txPayload,i,(uint16_t)min(c,65535UL)); packU16(txPayload,i,(uint16_t)min((uint32_t)(c/CPM_PER_USVH*1000.0f),65535UL));
   packI32(txPayload,i,gps.location.isValid()?(int32_t)llround(gps.location.lat()*1e7):0); packI32(txPayload,i,gps.location.isValid()?(int32_t)llround(gps.location.lng()*1e7):0);
-  txPayload[i++]=gps.satellites.isValid()?min((uint32_t)gps.satellites.value(),255UL):0; txPayload[i++]=gps.hdop.isValid()?min((int)lround(gps.hdop.hdop()*10),255):0; packU16(txPayload,i,readBatteryMv()); txPayloadSize=i;
+  txPayload[i++]=gps.satellites.isValid()?min((uint32_t)gps.satellites.value(),255UL):0; txPayload[i++]=gps.hdop.isValid()?min((int)lround(gps.hdop.hdop()*10),255):0; packU16(txPayload,i,readBatteryMv());
+  packU16(txPayload,i,peakCpm); packI32(txPayload,i,peakLat); packI32(txPayload,i,peakLon);
+  packU16(txPayload,i,peakCpm?(uint16_t)min((uint32_t)((millis()-peakMs)/1000),65535UL):0);
+  peakCpm=0; peakLat=0; peakLon=0;   // next interval starts fresh
+  txPayloadSize=i;
 }
 void copyLoRaSecrets(){
 #if ICEGEIGER_LORAWAN_ABP
@@ -383,7 +449,7 @@ void onWifiEvent(WiFiEvent_t ev, WiFiEventInfo_t info){
   static uint32_t lastEvLog=0;
   if(ev==ARDUINO_EVENT_WIFI_STA_DISCONNECTED){ if(millis()-lastEvLog>2000){ lastEvLog=millis(); Serial.printf("wifi: disconnected reason=%d (t+%lums since retry)\n",(int)info.wifi_sta_disconnected.reason,(unsigned long)(millis()-lastWifiTry)); } }
   else if(ev==ARDUINO_EVENT_WIFI_STA_CONNECTED) Serial.printf("wifi: associated (L2 ok) bssid=%s ch=%d t+%lums\n",WiFi.BSSIDstr().c_str(),(int)WiFi.channel(),(unsigned long)(millis()-lastWifiTry));
-  else if(ev==ARDUINO_EVENT_WIFI_STA_GOT_IP) Serial.printf("wifi: got ip %s rssi=%d t+%lums\n",WiFi.localIP().toString().c_str(),WiFi.RSSI(),(unsigned long)(millis()-lastWifiTry));
+  else if(ev==ARDUINO_EVENT_WIFI_STA_GOT_IP){ configTime(0,0,"pool.ntp.org","time.cloudflare.com"); Serial.printf("wifi: got ip %s rssi=%d t+%lums\n",WiFi.localIP().toString().c_str(),WiFi.RSSI(),(unsigned long)(millis()-lastWifiTry)); }
 }
 void setup(){
   Serial.begin(115200);
@@ -419,6 +485,7 @@ void setup(){
 #ifdef ICEGEIGER_ENABLE_SD   // SD card not wired up yet; its SPI (HSPI) would also be touched by the TFT driver, so stay off until it's actually needed
   sdSpi.begin(SD_SCK,SD_MISO,SD_MOSI,SD_CS); sdOK=SD.begin(SD_CS,sdSpi,8000000); if(sdOK&&!SD.exists("/icegeiger"))SD.mkdir("/icegeiger");
 #endif
+  trackInit();
   copyLoRaSecrets();
 #ifdef ICEGEIGER_ENABLE_LORA   // 22.10.2026: swapped the buggy Heltec LoRaWan_APP for RadioLib
                                // (see the #include above) - ABP only for now, matching the
@@ -444,9 +511,11 @@ void setup(){
   ensureWifi();
 }
 void loop(){
-  feedGps(); ensureWifi(); ensureMqtt(); if(mqtt.connected())mqtt.loop(); if(loraEnabled) serviceLoRa();
-  if(millis()-lastLog>=LOG_MS){ lastLog+=LOG_MS; uint32_t now=pulseTotal; uint16_t counts=(uint16_t)min(now-lastPulseTotal,65535UL); lastPulseTotal=now; buckets[bucketPos]=counts; lastCounts=counts; bucketPos=(bucketPos+1)%6; seq++;
-    String j=measurementJson(counts,cpm60()); appendLog(j); if(mqtt.connected()){ String t=String("icegeiger/")+DEVICE_ID+"/live"; lastMqttOk=mqtt.publish(t,j,false,1); mqttCount++; lastMqttMs=millis(); backfill(); }
+  feedGps(); syncClock(); trackDrain(); ensureWifi(); ensureMqtt(); if(mqtt.connected())mqtt.loop(); if(loraEnabled) serviceLoRa();
+  if(millis()-lastLog>=LOG_MS){ lastLog+=LOG_MS; uint32_t now=pulseTotal; uint16_t counts=(uint16_t)min(now-lastPulseTotal,65535UL); lastPulseTotal=now; buckets[bucketPos]=counts; lastCounts=counts; bucketPos=(bucketPos+1)%6; seq++; trackPeak();
+    String j=measurementJson(counts,cpm60()); appendLog(j); bool sent=false;
+    if(mqtt.connected()){ String t=String("icegeiger/")+DEVICE_ID+"/live"; lastMqttOk=mqtt.publish(t,j,false,1); sent=lastMqttOk; mqttCount++; lastMqttMs=millis(); backfill(); }
+    if(!sent) trackAppend(makeRec(counts));
     printStatus();
   }
   if(millis()-lastDraw>=1000){ lastDraw=millis(); drawStatus(); }
