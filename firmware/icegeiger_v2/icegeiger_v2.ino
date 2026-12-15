@@ -10,7 +10,13 @@
                         // section 10.5). RadioLib is actively maintained and doesn't share that bug.
 #include "HT_TinyGPS++.h"
 #include "secrets.h"
+#if defined(ARDUINO_HELTEC_WIFI_LORA_32_V4) || defined(ARDUINO_heltec_wifi_lora_32_V4)
+#define ICEGEIGER_BOARD_V4 1
+#include <Wire.h>
+#include "HT_SSD1306Wire.h"   // on-board 0.96" OLED (128x64)
+#else
 #include "HT_st7735.h"        // Heltec driver for the on-board 0.96" ST7735 TFT (160x80)
+#endif
 
 // 22.10.2026: RadioLib validated stable (6+ consecutive uplinks, ChirpStack MIC-verified, no crash) -
 // on by default now. To disable (the #ifdef below only checks existence, not value): comment this out.
@@ -22,12 +28,26 @@
 #error "Copy secrets.example.h to secrets.h, fill locally and set ICEGEIGER_SECRETS_CONFIGURED to 1"
 #endif
 
-// Hardware profile: delivered HITT-Tracker V1.2 (SX1262 + UC6580).
+// Hardware profiles. Both boards use the same SX1262 wiring.
 static const char DEVICE_ID[]="icegeiger-v2";
-static const int GC_INT_PIN=7;                  // real wiring (20.10.2026): wired to GPIO7, not GPIO17 as first planned;
-                                                 // moved SD_CS off GPIO7 below to avoid a pin clash (SD stays unused for now anyway)
 static const int VBAT_PIN=1;
-static const int SD_SCK=4, SD_MISO=5, SD_MOSI=6, SD_CS=15;   // was 7 - freed up for GC_INT_PIN, GPIO15 is otherwise unused (U0RTS/XTAL_32K_P, not wired)
+#ifdef ICEGEIGER_BOARD_V4
+// Heltec WiFi LoRa 32 V4 (or compatible) with L76K GNSS module.
+static const int GC_INT_PIN=6;                  // NOT GPIO7: that powers the LoRa front-end module on V4
+// Set to 1 once the GC-1602 INT line is wired to GC_INT_PIN. While 0 the pin is pulled down, so an open
+// input cannot produce noise counts (the pull resistor would break counting through the series resistor).
+#define ICEGEIGER_GC_CONNECTED 1
+static const int GNSS_EN=34, GNSS_RST=42, GNSS_WAKE=40, GNSS_RX=39, GNSS_TX=38;   // EN is active low
+static const uint32_t GNSS_BAUD=9600;
+static const int FEM_POWER=7, FEM_CSD=2, FEM_KCT_CTX=5, FEM_GC_CPS=46, ADC_CTRL_PIN=37;
+// microSD (SPI, 3.3 V module): own bus on free header pins. Avoid 2/5/6/7/46 (front end, counter), 26 (PSRAM CS on S3R2), 45/46 (strapping).
+static const int SD_SCK=47, SD_MOSI=48, SD_MISO=33, SD_CS=4;
+#else
+// HITT-Tracker V1.2 (SX1262 + UC6580).
+static const int GC_INT_PIN=7;                  // real wiring (20.10.2026): wired to GPIO7, not GPIO17 as first planned
+#define ICEGEIGER_GC_CONNECTED 1
+static const int SD_SCK=4, SD_MISO=5, SD_MOSI=6, SD_CS=15;   // was 7 - freed up for GC_INT_PIN
+#endif
 // SX1262 wiring (Heltec board-config.h, WIRELESS_TRACKER): separate SPI bus from the TFT's HSPI.
 static const int LORA_NSS=8, LORA_DIO1=14, LORA_RESET=12, LORA_BUSY=13, LORA_SCK=9, LORA_MISO=11, LORA_MOSI=10;
 #ifdef ICEGEIGER_LORA_TEST_INTERVAL_MS     // test builds only: shorter uplink interval (stay below 1 % duty cycle)
@@ -36,7 +56,11 @@ static const uint32_t LOG_MS=10000, LORA_MOBILE_MS=ICEGEIGER_LORA_TEST_INTERVAL_
 static const uint32_t LOG_MS=10000, LORA_MOBILE_MS=120000, LORA_HOME_MS=900000;
 #endif
 static const float CPM_PER_USVH=151.0f;         // provisional: verify delivered tube before dose interpretation
+#ifdef ICEGEIGER_BOARD_V4
+static const float VBAT_SCALE=4.9f*1.045f;      // divider plus correction factor (Meshtastic heltec_v4)
+#else
 static const float VBAT_SCALE=4.9f;             // Heltec docs: VBAT = Vbat_Read * 4.9
+#endif
 static const char *LOGFILE="/icegeiger/log.ndjson", *CURSORFILE="/icegeiger/sync.cursor";
 volatile uint32_t pulseTotal=0;
 uint32_t lastPulseTotal=0, seq=0, lastLog=0, lastWifiTry=0;
@@ -61,7 +85,7 @@ uint32_t lastTxMillis=0;
 // mostly be missed. This is an exact copy of RadioLib's built-in EU868 (LoRaWANBands.cpp) with
 // txFreqs trimmed to channel 0 only, locked to DR3 - revisit once a real multi-channel OTAA
 // gateway is in use (see docs/v2/05-lorawan-chirpstack.md section 10.5's decision note).
-const LoRaWANBand_t EU868_SINGLE = {
+LoRaWANBand_t EU868_SINGLE = {   // not const: powerMax is lowered on boards with a PA
   .bandNum = BandEU868,
   .bandType = RADIOLIB_LORAWAN_BAND_DYNAMIC,
   .freqMin = 8630000,
@@ -132,13 +156,18 @@ SPIClass loraSpi(FSPI);
 SX1262 radio = new Module(LORA_NSS, LORA_DIO1, LORA_RESET, LORA_BUSY, loraSpi);
 LoRaWANNode node(&radio, &EU868_SINGLE, 0);
 
-// ---- On-board TFT status screen (Heltec Wireless Tracker: CS38 RST39 DC40 SCLK41 MOSI42, backlight GPIO21, power GPIO3) ----
+// ---- On-board status screen ----
 uint32_t cpm60(); uint16_t readBatteryMv();
-HT_st7735 tft; uint16_t lastCounts=0; uint32_t lastDraw=0;
+uint16_t lastCounts=0; uint32_t lastDraw=0;
 // send status shown on the TFT (LoRa values are written by loraTask, read by loop)
 uint32_t mqttCount=0, lastMqttMs=0; bool lastMqttOk=false;
 volatile bool loraBusy=false; volatile uint32_t loraCount=0, loraDoneMs=0, loraDurMs=0; volatile int16_t loraState=0;
 uint32_t sentCpm=0; bool sentFix=false;      // content of the most recent LoRa uplink
+#ifdef ICEGEIGER_BOARD_V4
+SSD1306Wire oled(0x3c,500000,SDA_OLED,SCL_OLED,GEOMETRY_128_64,RST_OLED);
+#else
+// Heltec Wireless Tracker TFT: CS38 RST39 DC40 SCLK41 MOSI42, backlight GPIO21, power GPIO3
+HT_st7735 tft;
 static void tftRow(uint8_t row,uint16_t color,const char *s){
   static char shown[8][23]; static uint16_t shownColor[8];
   char b[23]; snprintf(b,sizeof(b),"%-22.22s",s);
@@ -146,6 +175,7 @@ static void tftRow(uint8_t row,uint16_t color,const char *s){
   strcpy(shown[row],b); shownColor[row]=color;
   tft.st7735_write_str(0,row*10,b,Font_7x10,color,ST7735_BLACK);
 }
+#endif
 // Reception quality from the GSV sentences, so antenna placement can be judged before there is a fix.
 // "Satellites in view" alone is useless for that (it also lists satellites without any signal).
 uint8_t sigNow=0, snrNow=0, sigShown=0, snrShown=0; uint32_t sigWindow=0;
@@ -169,6 +199,36 @@ static void gsvByte(char c){
   if(millis()-sigWindow>=3000){ sigWindow=millis(); sigShown=sigNow; snrShown=snrNow; sigNow=0; snrNow=0; }
 }
 static unsigned long ageS(uint32_t since){ return (unsigned long)((millis()-since)/1000); }
+#ifdef ICEGEIGER_BOARD_V4
+static void drawStatus(){
+  char l[48]; uint32_t cpm=cpm60(); bool fix=gps.location.isValid(), w=WiFi.status()==WL_CONNECTED, m=mqtt.connected();
+  oled.clear();
+  if(ICEGEIGER_GC_CONNECTED) snprintf(l,sizeof(l),"CPM %lu   %.2f uSv/h",(unsigned long)cpm,cpm/CPM_PER_USVH);
+  else strcpy(l,"Zaehlrohr nicht verbunden");
+  oled.drawString(0,0,l);
+  if(w) snprintf(l,sizeof(l),"WLAN %d  MQTT %s #%lu",(int)WiFi.RSSI(),(m&&lastMqttOk)?"ok":"--",(unsigned long)mqttCount);
+  else snprintf(l,sizeof(l),"WLAN getrennt (#%u)",(unsigned)wifiRetryCount);
+  oled.drawString(0,11,l);
+  uint32_t interval=w?LORA_HOME_MS:LORA_MOBILE_MS, since=millis()-lastTxMillis;
+  unsigned long nextS=since<interval?(interval-since)/1000:0;
+  if(!loraEnabled) strcpy(l,"LoRa aus");
+  else if(loraBusy) snprintf(l,sizeof(l),"LoRa sendet...");
+  else if(!loraCount) strcpy(l,"LoRa bereit");
+  else if(loraState<0 && loraState!=RADIOLIB_LORAWAN_NEW_SESSION) snprintf(l,sizeof(l),"LoRa #%lu ERR %d",(unsigned long)loraCount,(int)loraState);
+  else snprintf(l,sizeof(l),"LoRa #%lu ok, in %lus",(unsigned long)loraCount,nextS);
+  oled.drawString(0,22,l);
+  if(fix){
+    snprintf(l,sizeof(l),"GPS %u Sat  HDOP %.1f",(unsigned)gps.satellites.value(),gps.hdop.hdop()); oled.drawString(0,33,l);
+    snprintf(l,sizeof(l),"%.5f  %.5f",gps.location.lat(),gps.location.lng()); oled.drawString(0,43,l);
+  } else {
+    snprintf(l,sizeof(l),"GPS sucht %uSig %udB",(unsigned)sigShown,(unsigned)snrShown); oled.drawString(0,33,l);
+  }
+  uint16_t mv=readBatteryMv(); unsigned long up=millis()/1000; char bat[12];
+  if(mv<500) strcpy(bat,"--"); else snprintf(bat,sizeof(bat),"%.2fV",mv/1000.0f);
+  snprintf(l,sizeof(l),"Akku %s   %lu:%02lu:%02lu",bat,up/3600,(up/60)%60,up%60); oled.drawString(0,53,l);
+  oled.display();
+}
+#else
 static void drawStatus(){
   char l[48]; uint32_t cpm=cpm60(); bool fix=gps.location.isValid(), w=WiFi.status()==WL_CONNECTED, m=mqtt.connected();
   snprintf(l,sizeof(l),"CPM %lu  %.2fuSv/h",(unsigned long)cpm,cpm/CPM_PER_USVH); tftRow(0,ST7735_WHITE,l);
@@ -192,6 +252,7 @@ static void drawStatus(){
   if(mv<500) strcpy(bat,"--"); else snprintf(bat,sizeof(bat),"%.2fV",mv/1000.0f);
   snprintf(l,sizeof(l),"Akku %s  %lu:%02lu:%02lu",bat,up/3600,(up/60)%60,up%60); tftRow(7,ST7735_CYAN,l);
 }
+#endif
 static void printStatus(){
   Serial.printf("[%lus] cpm60=%lu n10=%u tot=%lu gps_ok=%lu fix=%d sig=%u snr=%u used=%u wifi=%d mqtt=%d mqttN=%lu lora=%s loraN=%lu st=%d dur=%lums bat=%umV\n",(unsigned long)(millis()/1000),(unsigned long)cpm60(),(unsigned)lastCounts,(unsigned long)pulseTotal,(unsigned long)gps.passedChecksum(),(int)gps.location.isValid(),(unsigned)sigShown,(unsigned)snrShown,(unsigned)(gps.satellites.isValid()?gps.satellites.value():0),(int)(WiFi.status()==WL_CONNECTED),(int)mqtt.connected(),(unsigned long)mqttCount,loraBusy?"busy":(loraEnabled?"idle":"off"),(unsigned long)loraCount,(int)loraState,(unsigned long)loraDurMs,(unsigned)readBatteryMv());
 }
@@ -227,7 +288,7 @@ void ensureWifi(){
   // and the connection never completed. Fix: explicitly tear down any in-flight attempt first.
   if(WiFi.status()==WL_CONNECTED){ wifiRetryCount=0; return; }
   uint32_t backoff=35000UL<<min((int)wifiRetryCount,4);   // 35s,70s,140s,280s,560s cap
-  if(millis()-lastWifiTry<backoff) return;
+  if(lastWifiTry && millis()-lastWifiTry<backoff) return;   // first attempt right away
   lastWifiTry=millis();
   if(wifiRetryCount<200) wifiRetryCount++;
   Serial.printf("wifi: retry #%u (status=%d, next backoff %lus)\n",wifiRetryCount,(int)WiFi.status(),(unsigned long)(backoff/1000));
@@ -247,6 +308,11 @@ void ensureWifi(){
   // the interrupt/idle-task time budget. Disabling it lets only OUR slower cadence drive retries.
   WiFi.setAutoReconnect(false);
   WiFi.begin(WIFI_SSID,WIFI_PASSWORD);
+  // Measured 12.12.2026 on the HITT-Tracker V1.2: at 19.5 dBm no auth frame reached the AP (0 connects),
+  // at 11 dBm only a few, at 8.5 dBm every attempt after the first. Must be set after begin().
+#ifndef ICEGEIGER_BOARD_V4
+  WiFi.setTxPower(WIFI_POWER_8_5dBm);   // tracker-specific; the V4 board connects fine at full power
+#endif
 }
 void ensureMqtt(){ if(WiFi.status()!=WL_CONNECTED||mqtt.connected())return; mqtt.begin(MQTT_HOST,MQTT_PORT,net); if(strlen(MQTT_USER)) mqtt.connect(DEVICE_ID,MQTT_USER,MQTT_PASSWORD); else mqtt.connect(DEVICE_ID); if(mqtt.connected()){ String t=String("icegeiger/")+DEVICE_ID+"/status"; mqtt.publish(t,"online",true,1); } }
 void backfill(){
@@ -276,6 +342,19 @@ void copyLoRaSecrets(){
   memcpy(appSKey,ICEGEIGER_APP_S_KEY,16);
 #endif
 }
+#ifdef ICEGEIGER_BOARD_V4
+// The V4 has a power amplifier behind the SX1262. EU868 g1 allows 14 dBm ERP (about 16 dBm EIRP), so the
+// chip power is set to 14 dBm minus the amplifier gain (about 13 dB KCT8103L, 11 dB GC1109).
+static void setupFrontEnd(){
+  pinMode(FEM_POWER,OUTPUT); digitalWrite(FEM_POWER,HIGH); delay(5);
+  pinMode(FEM_CSD,INPUT); delay(1);
+  bool kct=digitalRead(FEM_CSD)==HIGH;                       // V4.3 = KCT8103L (pull-up), V4.2 = GC1109
+  pinMode(FEM_CSD,OUTPUT); digitalWrite(FEM_CSD,HIGH);       // enable the module
+  if(kct){ pinMode(FEM_KCT_CTX,OUTPUT); digitalWrite(FEM_KCT_CTX,HIGH); EU868_SINGLE.powerMax=1; }   // TX path, RX LNA bypassed
+  else   { pinMode(FEM_GC_CPS,OUTPUT); digitalWrite(FEM_GC_CPS,HIGH);  EU868_SINGLE.powerMax=3; }
+  Serial.printf("lora: front end %s, chip power %d dBm\n",kct?"KCT8103L":"GC1109",(int)EU868_SINGLE.powerMax);
+}
+#endif
 // sendReceive() blocks (TX plus RX windows, about 3 s here), so it runs in its own task and
 // counting, GNSS, MQTT and the display keep going. Only this task touches the radio after setup().
 TaskHandle_t loraTaskHandle=nullptr;
@@ -321,10 +400,22 @@ void setup(){
     WiFi.scanDelete();
   }
   WiFi.onEvent(onWifiEvent);
-  pinMode(GC_INT_PIN,INPUT); attachInterrupt(digitalPinToInterrupt(GC_INT_PIN),tubeImpulse,FALLING);
+  if(ICEGEIGER_GC_CONNECTED){ pinMode(GC_INT_PIN,INPUT); attachInterrupt(digitalPinToInterrupt(GC_INT_PIN),tubeImpulse,FALLING); }
+  else pinMode(GC_INT_PIN,INPUT_PULLDOWN);
   pinMode(VBAT_PIN,INPUT);
+#ifdef ICEGEIGER_BOARD_V4
+  pinMode(Vext,OUTPUT); digitalWrite(Vext,LOW); delay(100);   // OLED power, active low
+  oled.init(); oled.flipScreenVertically(); oled.setFont(ArialMT_Plain_10);
+  oled.clear(); oled.drawString(0,0,"IceGeiger V2 boot"); oled.display();
+  pinMode(ADC_CTRL_PIN,OUTPUT); digitalWrite(ADC_CTRL_PIN,HIGH); analogSetPinAttenuation(VBAT_PIN,ADC_2_5db);
+  pinMode(GNSS_EN,OUTPUT); digitalWrite(GNSS_EN,LOW);
+  pinMode(GNSS_RST,OUTPUT); digitalWrite(GNSS_RST,HIGH);
+  pinMode(GNSS_WAKE,OUTPUT); digitalWrite(GNSS_WAKE,HIGH);
+  Serial1.setRxBufferSize(1024); Serial1.begin(GNSS_BAUD,SERIAL_8N1,GNSS_RX,GNSS_TX);
+#else
   tft.st7735_init(); tft.st7735_fill_screen(ST7735_BLACK); tftRow(0,ST7735_WHITE,"IceGeiger V2 boot");   // TFT init also sets GPIO3 (shared Vext) HIGH
   Serial1.begin(115200,SERIAL_8N1,33,34); pinMode(3,OUTPUT); digitalWrite(3,HIGH);
+#endif
 #ifdef ICEGEIGER_ENABLE_SD   // SD card not wired up yet; its SPI (HSPI) would also be touched by the TFT driver, so stay off until it's actually needed
   sdSpi.begin(SD_SCK,SD_MISO,SD_MOSI,SD_CS); sdOK=SD.begin(SD_CS,sdSpi,8000000); if(sdOK&&!SD.exists("/icegeiger"))SD.mkdir("/icegeiger");
 #endif
@@ -334,8 +425,11 @@ void setup(){
                                // single-channel ChirpStack test gateway (EU868_SINGLE above).
   loraEnabled=(devAddr!=0);
   if(loraEnabled){
+#ifdef ICEGEIGER_BOARD_V4
+    setupFrontEnd();   // must run before beginABP(): the session takes its power limit from the band
+#endif
     loraSpi.begin(LORA_SCK,LORA_MISO,LORA_MOSI,LORA_NSS);
-    int st=radio.begin(868.1,125.0,9,5,RADIOLIB_SX126X_SYNC_WORD_PUBLIC,10,8,1.8,false);   // freq/SF/BW/sync don't matter much here - LoRaWANNode retunes per-TX from EU868_SINGLE; TCXO 1.8V/DIO2-as-RF-switch match Heltec's own sx1262-board.c SX126xInit()
+    int st=radio.begin(868.1,125.0,9,5,RADIOLIB_SX126X_SYNC_WORD_PUBLIC,0,8,1.8,false);   // freq/SF/BW/sync don't matter much here - LoRaWANNode retunes per-TX from EU868_SINGLE; TCXO 1.8V/DIO2-as-RF-switch match Heltec's own sx1262-board.c SX126xInit()
     Serial.printf("lora: radio.begin state=%d\n",(int)st);
     if(st==RADIOLIB_ERR_NONE){
       node.beginABP(devAddr,nullptr,nullptr,nwkSEncKey,appSKey);

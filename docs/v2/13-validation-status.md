@@ -93,3 +93,7 @@ Offen in diesem Bereich: OTAA-Join mit einem echten Multi-Channel-Gateway, Reich
 ## Statusbezeichnung
 
 Field Case v1.4 ist der aktuelle **Print Candidate**. Nach erfolgreicher realer Passprobe und den elektrischen Shield-Tests kann dieser Stand als hardware-validiert markiert werden.
+
+## Heltec-V4-Board (15.12.2026)
+
+Das Board wurde als Ersatz für den HITT-Tracker V1.2 eingesetzt und besteht GNSS-, WLAN-, LoRaWAN- und Zähltest. Details, Pinbelegung und Verdrahtung: [14-heltec-v4-umbau.md](14-heltec-v4-umbau.md). Offen: SD-Modul, Akkubetrieb, Sendeleistung am Antennenausgang messen, GNSS im Gehäuse.
