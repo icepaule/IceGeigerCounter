@@ -352,7 +352,7 @@ void ensureWifi(){
   // and the connection never completed. Fix: explicitly tear down any in-flight attempt first.
   if(WiFi.status()==WL_CONNECTED){ wifiRetryCount=0; return; }
   #ifdef WIFI_SSID2
-  uint32_t backoff=35000UL<<min((int)wifiRetryCount,2);   // mit zweitem Netz: 35s,70s,140s Deckel, damit der Hotspot schnell gefunden wird
+  uint32_t backoff=35000UL<<min((int)wifiRetryCount,2);   // mit zweitem Netz: 35s,70s,140s Deckel
 #else
   uint32_t backoff=35000UL<<min((int)wifiRetryCount,4);   // 35s,70s,140s,280s,560s cap
 #endif
@@ -376,7 +376,12 @@ void ensureWifi(){
   // the interrupt/idle-task time budget. Disabling it lets only OUR slower cadence drive retries.
   WiFi.setAutoReconnect(false);
 #ifdef WIFI_SSID2   // optional zweites Netz (z. B. Handy-Hotspot im Auto): abwechselnd versuchen
-  if(wifiRetryCount%2==0) WiFi.begin(WIFI_SSID2,WIFI_PASSWORD2); else WiFi.begin(WIFI_SSID,WIFI_PASSWORD);
+  // Heimnetz hat Vorrang: nur wenn es beim Scan nicht zu sehen ist und der Hotspot schon, wird der Hotspot genommen.
+  bool homeSeen=false, hotSeen=false; int nn=WiFi.scanNetworks(false,false);
+  for(int i=0;i<nn;i++){ String n=WiFi.SSID(i); if(n==WIFI_SSID) homeSeen=true; else if(n==WIFI_SSID2) hotSeen=true; }
+  WiFi.scanDelete();
+  if(!homeSeen && hotSeen){ Serial.println("wifi: Heimnetz nicht sichtbar, nehme Hotspot"); WiFi.begin(WIFI_SSID2,WIFI_PASSWORD2); }
+  else WiFi.begin(WIFI_SSID,WIFI_PASSWORD);
 #else
   WiFi.begin(WIFI_SSID,WIFI_PASSWORD);
 #endif

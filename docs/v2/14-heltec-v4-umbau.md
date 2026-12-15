@@ -105,4 +105,4 @@ arduino-cli compile --fqbn "Heltec-esp32:esp32:heltec_wifi_lora_32_V4:CDCOnBoot=
 
 ## Zweites WLAN (Handy-Hotspot)
 
-In `secrets.h` lassen sich optional `WIFI_SSID2` und `WIFI_PASSWORD2` setzen (siehe `secrets.example.h`). Die Firmware versucht dann abwechselnd beide Netze, mit einem Wiederholungsabstand von höchstens 140 s. Über jedes verbundene WLAN holt sie per NTP die Uhrzeit und zählt sie danach selbst weiter. Die Zeit geht bei Stromverlust verloren, nicht aber, wenn das WLAN wegfällt.
+In `secrets.h` lassen sich optional `WIFI_SSID2` und `WIFI_PASSWORD2` setzen (siehe `secrets.example.h`). Vor jedem Verbindungsversuch scannt die Firmware: Das Heimnetz hat Vorrang, der Hotspot wird nur genommen, wenn das Heimnetz nicht sichtbar ist und der Hotspot schon. Die Wiederholungsabstände sind 35, 70 und höchstens 140 s. Über jedes verbundene WLAN holt sie per NTP die Uhrzeit und zählt sie danach selbst weiter. Die Zeit geht bei Stromverlust verloren, nicht aber, wenn das WLAN wegfällt.
