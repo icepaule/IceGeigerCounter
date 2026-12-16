@@ -1,6 +1,51 @@
 # V2 – Field Case / OpenSCAD / STL
 
-Der aktuelle Druckstand liegt unter **`hardware/v2/field_case_v151/`**.
+Der aktuelle Druckstand ist **Field Case v1.6.1** unter **[`hardware/v2/field_case_v16/`](../../hardware/v2/field_case_v16/README.md)**. Er ist auf das Heltec-V4-Board, das L76K-GNSS-Modul, das 3,3-V-microSD-Modul und das LCD 1602 im Deckel ausgelegt (siehe [14-heltec-v4-umbau.md](14-heltec-v4-umbau.md)). Die Abschnitte ab „Stand v1.5.1“ beschreiben den älteren Stand mit dem HITT-Tracker.
+
+## Stand v1.6.1 (Dezember 2026)
+
+| Rückseite | Geöffnet mit Deckel |
+|---|---|
+| ![Rückseite](images/field_case_v161_assembled_rear.png) | ![Geöffnet](images/field_case_v161_assembled_open.png) |
+
+| Inneres Layout | Unterteil |
+|---|---|
+| ![Layout](images/field_case_v161_internal_layout_v4.png) | ![Unterteil](images/field_case_v161_base.png) |
+
+| Deckel (Drucklage) | Service-Brücke V4 | Beta-Abdeckung |
+|---|---|---|
+| ![Deckel](images/field_case_v161_lid.png) | ![Brücke](images/field_case_v161_service_bridge_v4.png) | ![Beta-Abdeckung](images/field_case_v161_beta_clip_cover.png) |
+
+Die Bilder erzeugt `scripts/render-field-case-v16.sh` direkt aus dem Master-CAD. Platinen, Akkus und Zählrohr sind darin vereinfachte Platzhalter.
+
+### Wichtigste Änderungen
+
+- **Unterteil:** drei Rundsockel auf dem gemessenen GC-1602-Lochbild (103 × 53 mm, 13 mm hoch, Zentrierzapfen, M2-Blechschrauben), Beta-Fenster 67 × 18 mm auf der Zählrohrachse, Auflageschienen des Battery Shields entfernt (nur noch vier 10 × 10 mm Pads), Druckschalter-Bohrung Ø 6,7 mm neben der SMA-Buchse, acht M2-Einschmelzmuttern (M2 × 6 × 3,2) für den Deckel.
+- **Deckel:** LCD 1602 an vier Abstandshaltern (Lochbild 75 × 31 mm, 6,5 mm), Fenster 67 × 16,2 mm mit Falz für 1 mm Polycarbonat, Drucklage `lid_print`.
+- **Service-Brücke V4:** Heltec V4 mit Rastklammern und freien Stiftleisten, L76K-Modul kopfüber mit der Antenne nach oben, microSD-Modul mit Rastklammern und Kabeldurchführung 3 × 10 mm.
+- **Beta-Abdeckung:** dünne Klapp-Abdeckung ohne Schrauben, hakt oben hinter die Fensterkante und klemmt unten mit zwei Stiften.
+
+Alle Maße, Dateien und Druckhinweise: [`hardware/v2/field_case_v16/README.md`](../../hardware/v2/field_case_v16/README.md).
+
+### Fotos vom realen Aufbau
+
+| Rückseite: SMA, Druckschalter, Öse, USB-C-Ladebuchse, Badge | Deckel mit LCD 1602 |
+|---|---|
+| ![Rückseite](images/photos/v161_rear_closed.jpg) | ![Deckel](images/photos/v161_lid_lcd.jpg) |
+
+| Inneres: GC-1602 auf den Rundsockeln, Brücke V4 mit L76K, Heltec V4 und microSD | Geöffnet: LCD am Deckel, 18650-Halter unter der Brücke |
+|---|---|
+| ![Inneres](images/photos/v161_interior_heltec_v4.jpg) | ![Geöffnet](images/photos/v161_open_lcd_batteries.jpg) |
+
+| Unter der Brücke: Battery Shield, 150-kΩ-Vorwiderstand am INT-Signal | USB-C-Ladebuchse in der Rückwand |
+|---|---|
+| ![Shield](images/photos/v161_interior_shield_int_resistor.jpg) | ![USB-C](images/photos/v161_rear_usbc_charge_port.jpg) |
+
+| GC-1602: Header INT / 5V / GND | GC-1602-Unterseite mit Verdrahtung | L76K-GNSS-Modul am Heltec V4 |
+|---|---|---|
+| ![INT-Header](images/photos/v161_gc1602_int_5v_gnd.jpg) | ![GC-Verdrahtung](images/photos/v161_gc1602_header_wiring.jpg) | ![L76K](images/photos/v161_gnss_l76k_module.jpg) |
+
+## Stand v1.5.1 (historisch, HITT-Tracker V1.2)
 
 ![assembled](images/field_case_v151_assembled.png)
 
@@ -147,4 +192,4 @@ Wichtige berechnete Abstände:
 
 Für den GC wird weiterhin die Händlerhülle **108 × 65 × 47 mm** verwendet. Weil das reale GC-Lochbild noch nicht exakt vermessen ist, verwendet v1.5.1 weiterhin breite massive Eckpads statt erfundener Lochabstände.
 
-v1.5.1 bleibt der aktuelle Gehäuse-**Print Candidate**; v1.5.3 bezeichnet die aktuelle ACE-Badge-Revision.
+v1.5.1 war der Print Candidate für den HITT-Tracker. Aktueller Druckstand ist v1.6.1 (siehe oben); v1.5.3 bezeichnet die aktuelle ACE-Badge-Revision.

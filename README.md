@@ -74,14 +74,16 @@ Current design features include:
 
 - dedicated compartment for the AHGSUP / GC-1602-NANO Geiger counter module
 - mounting area for a dual-18650 battery shield
-- 90 mm battery-shield support rails
-- mounting pads for heat-set threaded inserts
+- four 10 × 10 mm battery-shield insert pads
+- three round standoffs on the measured GC-1602 hole pattern
 - 10 × 10 mm internal cable passages
 - 11 mm external charging / power cable feed-through
-- internal service bridge for ESP32 / tracker and microSD hardware
-- removable beta measurement window cover
+- internal service bridge for the Heltec V4 board, L76K GNSS module and microSD module, with snap clips
+- 16×2 LCD of the Geiger module mounted under the lid
+- tool-free clip-on beta measurement window cover
+- rear USB-C charging socket and push button
 - sealing groove for silicone cord
-- multiple M3 lid fastening points
+- eight M2 lid fastening points with heat-set inserts
 - external antenna position
 - reinforced suspension eye for experimental drone or rope mounting
 - separate rear identification badge
@@ -139,9 +141,16 @@ Bauen und Flashen (`PartitionScheme=fatflash` ist für den Flash-Log nötig):
 arduino-cli compile --fqbn "Heltec-esp32:esp32:heltec_wifi_lora_32_V4:CDCOnBoot=cdc,PartitionScheme=fatflash" firmware/icegeiger_v2
 ```
 
-Das Gehäuse unter `hardware/v2/` entstand vor dem Boardwechsel. Die Passform mit dem V4-Board ist hier nicht dokumentiert.
+Das Gehäuse ist an das V4-Board angepasst: **Field Case v1.6.1** unter [`hardware/v2/field_case_v16/`](hardware/v2/field_case_v16/README.md), Details in [07-enclosure.md](docs/v2/07-enclosure.md).
 
-![Field Case](docs/v2/images/field_case_v151_assembled.png)
+| Realer Aufbau | CAD v1.6.1 |
+|---|---|
+| ![IceGeiger Rückseite](docs/v2/images/photos/v161_rear_closed.jpg) | ![Field Case v1.6.1](docs/v2/images/field_case_v161_assembled_rear.png) |
+| ![Inneres mit Heltec V4](docs/v2/images/photos/v161_interior_heltec_v4.jpg) | ![Deckel mit LCD](docs/v2/images/photos/v161_lid_lcd.jpg) |
+
+Home-Assistant-Dashboard (Karte unkenntlich gemacht):
+
+![Home Assistant](docs/v2/images/ha_icegeiger_dashboard_full.png)
 
 ## Gekaufter Geiger-Bausatz
 
@@ -191,9 +200,16 @@ Die Kapitel 1 bis 12 beschreiben den ursprünglichen Aufbau mit dem HITT-Tracker
 
 ## CAD
 
-Aktueller Gehäuse-Druckstand: **`hardware/v2/field_case_v151/`**.
+Aktueller Gehäuse-Druckstand: **[`hardware/v2/field_case_v16/`](hardware/v2/field_case_v16/README.md)** (Field Case v1.6.1 für Heltec V4, L76K, microSD und LCD im Deckel). Bauen lokal:
 
-v1.5.1 integriert die Ergebnisse des ersten physischen Battery-Shield-Passformtests:
+```bash
+./scripts/build-field-case-v16.sh
+./scripts/render-field-case-v16.sh
+```
+
+### Historisch: Field Case v1.5.1 (HITT-Tracker)
+
+Unter `hardware/v2/field_case_v151/`. v1.5.1 integriert die Ergebnisse des ersten physischen Battery-Shield-Passformtests:
 
 - Battery Shield 100,2 × 48,0 mm
 - gemessene Lochmitten in Längsrichtung: 97,0 mm

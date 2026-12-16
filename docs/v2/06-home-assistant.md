@@ -1,5 +1,9 @@
 # V2 – Home Assistant, MQTT, InfluxDB und Karte
 
+![IceGeiger-Dashboard in Home Assistant](images/ha_icegeiger_dashboard_full.png)
+
+*Dashboard `lovelace-icegeiger`: Livewerte, CPM/µSv/h, Akku und GNSS über 24 h, Strahlungskarte (für die Veröffentlichung unkenntlich gemacht). Einrichtung der Karte: [integrations/home-assistant](../../integrations/home-assistant/README.md).*
+
 ## Zielarchitektur
 
 ```mermaid

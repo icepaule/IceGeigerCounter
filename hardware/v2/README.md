@@ -1,6 +1,8 @@
 # IceGeiger V2 Hardware
 
-Current print candidate: [`field_case_v151/`](field_case_v151/) for:
+Current print state: **[`field_case_v16/`](field_case_v16/README.md)** (Field Case v1.6.1) for the Heltec-V4-compatible board, L76K GNSS module, 3.3 V microSD module, LCD 1602 in the lid and the dual 18650 holder. Build it with `./scripts/build-field-case-v16.sh` and `./scripts/render-field-case-v16.sh`.
+
+Previous print candidate (HITT-Tracker V1.2): [`field_case_v151/`](field_case_v151/) for:
 
 - GC-1602-NANO
 - delivered HITT-Tracker V1.2
@@ -11,7 +13,7 @@ Current print candidate: [`field_case_v151/`](field_case_v151/) for:
 - reinforced drone-suspension eye
 - contrasting rear badge with radiation symbol and `IceGeiger`
 
-The older `field_case_v14/`, `field_case_v12/`, `openscad/icegeiger_v2_enclosure.scad` and older STL files remain as historical geometry. **Use `field_case_v151/` for the current Battery-Shield build.**
+The older `field_case_v14/`, `field_case_v12/`, `openscad/icegeiger_v2_enclosure.scad` and older STL files remain as historical geometry. Use `field_case_v16/` for new builds.
 
 Build current CAD locally:
 
