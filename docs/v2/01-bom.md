@@ -2,6 +2,24 @@
 
 Stand: 2026-09-14. Aktueller mechanischer Aufbau: **Field Case v1.4** mit integriertem dualen 18650 Battery Shield.
 
+## Stand Field Case v1.6.1 (Dezember 2026)
+
+Zusätzlich bzw. anstelle der älteren Positionen unten:
+
+| Bauteil | Menge | Hinweis |
+|---|---:|---|
+| diymore LoRa V4 (Heltec-V4-kompatibel) mit L76K-GNSS-Modul | 1 | ersetzt den HITT-Tracker V1.2, siehe [14-heltec-v4-umbau.md](14-heltec-v4-umbau.md) |
+| microSD-Modul 3,3 V, 18 × 18 mm, SPI, 6-polig (z. B. Create idea) | 1 | ohne Regler und Pegelwandler |
+| microSDHC 8–32 GB, Industrial/High Endurance | 1 | FAT32 |
+| wasserdichte USB-C-Einbaubuchse + USB-C-Pigtail | 1 | externer Ladeanschluss; nur VBUS/GND belegen |
+| Druckschalter Ø 6,7 mm Einbau | 1 | Rückwand neben SMA |
+| M2 × 6 × 3,2 Einschmelzmuttern | 8 | Deckelverschraubung |
+| M2-Schrauben 8–10 mm | 8 | Deckel |
+| M2-Blechschrauben ca. 8 mm | 7 | LCD 1602 (4) und GC-1602 (3) |
+| M3-Blechschrauben ca. 8 mm | 4 | Service-Brücke auf den Pfosten |
+| Widerstand 150 kΩ | 1 | GC-INT-Vorwiderstand (kein Spannungsteiler), siehe [02-electrical-wiring.md](02-electrical-wiring.md) |
+| PETG | – | Rastklammern der Brücke federn in PETG besser |
+
 ## Bereits vorhanden / bestellt
 
 | Pos. | Bauteil | Menge | Status / Spezifikation |

@@ -92,7 +92,19 @@ Offen in diesem Bereich: OTAA-Join mit einem echten Multi-Channel-Gateway, Reich
 
 ## Statusbezeichnung
 
-Field Case v1.4 ist der aktuelle **Print Candidate**. Nach erfolgreicher realer Passprobe und den elektrischen Shield-Tests kann dieser Stand als hardware-validiert markiert werden.
+Field Case v1.6.1 ist der aktuelle Druckstand und real aufgebaut (siehe oben). Der folgende Satz bezieht sich auf den älteren Stand: Field Case v1.4 war der **Print Candidate**. Nach erfolgreicher realer Passprobe und den elektrischen Shield-Tests kann dieser Stand als hardware-validiert markiert werden.
+
+## Field Case v1.6.1 – realer Aufbau (16.12.2026)
+
+- [x] Unterteil gedruckt, GC-1602 auf den drei Rundsockeln (Lochbild 103 × 53 mm) verschraubt
+- [x] Zählrohr-Aufschrift abgelesen: **J321βγ (M4011)**
+- [x] LCD 1602 hängt an den Abstandshaltern im Deckel, Fenster passt zur Sichtfläche
+- [x] Service-Brücke V4 gedruckt; Heltec V4, L76K-Modul und microSD-Modul eingeclipst
+- [x] Rückwand bestückt: LoRa-SMA, Druckschalter, USB-C-Ladebuchse, Badge
+- [x] Deckel mit M2-Einschmelzmuttern verschraubt
+- [ ] Beta-Klapp-Abdeckung drucken und Sitz prüfen
+- [ ] GNSS-Fix im geschlossenen Gehäuse
+- [ ] Dichtungs- und Spritzwassertest
 
 ## Heltec-V4-Board (15.12.2026)
 

@@ -106,3 +106,24 @@ arduino-cli compile --fqbn "Heltec-esp32:esp32:heltec_wifi_lora_32_V4:CDCOnBoot=
 ## Zweites WLAN (Handy-Hotspot)
 
 In `secrets.h` lassen sich optional `WIFI_SSID2` und `WIFI_PASSWORD2` setzen (siehe `secrets.example.h`). Vor jedem Verbindungsversuch scannt die Firmware: Das Heimnetz hat Vorrang, der Hotspot wird nur genommen, wenn das Heimnetz nicht sichtbar ist und der Hotspot schon. Die Wiederholungsabstände sind 35, 70 und höchstens 140 s. Über jedes verbundene WLAN holt sie per NTP die Uhrzeit und zählt sie danach selbst weiter. Die Zeit geht bei Stromverlust verloren, nicht aber, wenn das WLAN wegfällt.
+
+## Gehäuse v1.6.1 für das V4-Board (16.12.2026)
+
+Das Gehäuse wurde an das V4-Board angepasst: **[Field Case v1.6.1](../../hardware/v2/field_case_v16/README.md)**, Bilder und Fotos in [07-enclosure.md](07-enclosure.md).
+
+![Inneres mit Brücke V4](images/photos/v161_interior_heltec_v4.jpg)
+
+- **Service-Brücke V4:** Heltec V4 (51,69 × 25,4 mm laut Datenblatt) in Rastklammern, Stiftleisten frei nach unten, USB-C zur linken Wand. Das L76K-Modul (18 × 16 × 6 mm) liegt **kopfüber** direkt an der Antennenseite des Boards, damit die Patch-Antenne auf seiner Unterseite nach oben zum Kunststoffdeckel zeigt. Das Anschlusskabel ist 35 mm lang.
+- **microSD-Modul:** Create idea, 18 × 18 mm, reines 3,3-V-Modul ohne Regler und Pegelwandler, am rechten Ende der Brücke mit Kabeldurchführung 3 × 10 mm.
+- **LCD 1602** des GC-1602 sitzt jetzt im Deckel (I2C-Adapter HW-61, vier Kabel).
+- **Rückwand:** LoRa-SMA-Buchse, Druckschalter (Ø 6,7 mm) und eine wasserdichte USB-C-Einbaubuchse in der vorhandenen 11-mm-Öffnung als externer Ladeanschluss.
+
+## Stromversorgung im Gehäuse
+
+> Diese Hinweise stammen aus dem Aufbau am 11.–16.12.2026. Spannungen und Polungen vor dem ersten Einschalten mit dem Multimeter prüfen.
+
+- **Laden:** Die externe USB-C-Buchse wird über einen USB-C-Pigtail in die USB-C-**Ladebuchse** des 18650-Halters gesteckt. Am Pigtail nur **VBUS (+5 V)** und **GND** anschließen, D+/D−/CC einzeln isolieren. VBUS und GND sind im USB-C-Stecker auf beiden Seiten belegt, die Steckrichtung ist daher egal. Nur 5 V einspeisen.
+- **Nicht** über die USB-A-Buchse oder die `5V`-Stiftleisten des Halters einspeisen: Das sind **Ausgänge**. Dort geladen wird nichts.
+- **V4 versorgen (empfohlen):** 5 V des Halters an den **5V-Pin der Stiftleiste** des V4 (laut Datenblatt Header J2, Eingang 4,7–6 V), GND an GND. **Nicht** an die Akkubuchse: Sie ist für eine einzelne Li-Ion-Zelle (3,3–4,2 V) gedacht.
+- **Flashen:** Laut Datenblatt dürfen USB und 5V nicht gleichzeitig angeschlossen sein. Vor dem Flashen über USB-C den Halter ausschalten (Taster K1) oder eine Schottky-Diode (z. B. 1N5817) in die 5-V-Leitung zum V4 setzen.
+- **HOLD/NORMAL:** Den Schalter am Halter auf **HOLD** stellen. Im Modus NORMAL schaltet der Halter bei geringer Last ab.
